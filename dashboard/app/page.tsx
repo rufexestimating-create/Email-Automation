@@ -173,6 +173,7 @@ export default function Dashboard() {
             {status.now && (
               <p className="text-xs mt-1.5" style={{ color: "var(--muted)" }}>
                 Time now: <b style={{ color: "var(--fg)" }}>{status.now}</b>
+                {status.running && <> · stays on until you press Stop Bot</>}
               </p>
             )}
           </div>

@@ -169,22 +169,9 @@ def send_batch(campaign):
     return sent_in_cycle
 
 
-def main():
-    campaign = load_campaign()
-    campaign_id = campaign["id"]
-    accounts = repo.get_accounts(campaign_id)
-
-    if not accounts:
-        print("[ERROR] No sender accounts configured. Add one on the Accounts page.")
-        sys.exit(1)
-
-    if not repo.get_templates(campaign_id):
-        print("[ERROR] No templates configured. Add one on the Templates page.")
-        sys.exit(1)
-    if not repo.has_pending_contacts(campaign_id):
-        print("[ERROR] No pending contacts. Add contacts on the Contacts page.")
-        sys.exit(1)
-
+def startup_login_test(accounts):
+    """Tries every sender account once and reports. A bad account is only a warning: the bot keeps running."""
+    ok = 0
     print(f"--- RUNNING LOGIN TEST FOR ALL {len(accounts)} ACCOUNTS ---")
     for acc in accounts:
         try:
@@ -193,63 +180,109 @@ def main():
             srv.login(acc["email"], acc["app_password"])
             srv.quit()
             print(f"[SUCCESS] {acc['email']} OK")
+            ok += 1
         except Exception as e:
             print(f"[LOGIN ERROR] {acc['email']}: {e}")
-            sys.exit(1)
-    print(f"--- ALL {len(accounts)} LOGINS SUCCESSFUL ---")
+            print("   -> Check the app password on the Accounts page. This account is skipped until it works.")
+    if ok == len(accounts):
+        print(f"--- ALL {len(accounts)} LOGINS SUCCESSFUL ---")
+    else:
+        print(f"--- {ok} of {len(accounts)} LOGINS WORK (the bot keeps running) ---")
+
+
+def startup():
+    """Prints the status, tests the logins and opens a run record. Returns what the main loop needs."""
+    campaign = load_campaign()
+    campaign_id = campaign["id"]
+    accounts = repo.get_accounts(campaign_id)
+
+    if accounts:
+        startup_login_test(accounts)
+    else:
+        print("[WARNING] No sender accounts yet. Add one on the Accounts page. The bot keeps running and will use it at the next batch.")
+    if not repo.get_templates(campaign_id):
+        print("[WARNING] No templates yet. Add one on the Templates page.")
 
     total, sent = repo.count_contacts(campaign_id)
     print(f"Loaded {total} contacts from database. Already sent: {sent}.")
+    if not repo.has_pending_contacts(campaign_id):
+        print("[INFO] No pending contacts right now. Add emails on the Contacts page: the bot keeps running and sends them at the next scheduled time.")
     print(describe_tracking(campaign))
     tz, tz_name = campaign_tz(campaign)
     if not campaign.get("timezone"):
         print("[WARNING] No timezone saved yet: times are read as UTC. Open the dashboard once so it can set yours.")
     print(f"Timezone: {tz_name} | time now there: {datetime.now(tz).strftime('%H:%M')}")
     print(f"Scheduler active. Schedule: {campaign['schedule']} | Next batch: {next_schedule_label(campaign['schedule'], tz)}")
+    print("The bot stays on until you press Stop Bot.")
 
     run_id = repo.start_run(campaign_id)
-    run_status = "finished"
+    return campaign, campaign_id, tz, tz_name, run_id
+
+
+def main():
+    """Runs until the user presses Stop Bot. Nothing (no emails left, no accounts yet, a login that fails,
+    a database hiccup...) makes it quit on its own: it logs the problem and keeps waiting."""
+    while True:
+        try:
+            campaign, campaign_id, tz, tz_name, run_id = startup()
+            break
+        except Exception as e:
+            print(f"[ERROR] Could not start yet ({type(e).__name__}: {str(e).splitlines()[0][:160] if str(e) else ''}). Retrying in 30 seconds.", flush=True)
+            time.sleep(30)
+
+    run_status = "stopped"
     last_run_key = None
     last_schedule = list(campaign["schedule"])
     last_tz_name = tz_name
 
     try:
         while True:
-            if not repo.has_pending_contacts(campaign_id):
-                break
+            try:
+                campaign = load_campaign()
+                schedule = list(campaign["schedule"])
+                tz, tz_name = campaign_tz(campaign)
+                if tz_name != last_tz_name:
+                    print(f"Timezone is now {tz_name} (time there: {datetime.now(tz).strftime('%H:%M')})")
+                    last_tz_name = tz_name
+                if schedule != last_schedule:
+                    print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule, tz)}")
+                    last_schedule = schedule
 
-            campaign = load_campaign()
-            schedule = list(campaign["schedule"])
-            tz, tz_name = campaign_tz(campaign)
-            if tz_name != last_tz_name:
-                print(f"Timezone is now {tz_name} (time there: {datetime.now(tz).strftime('%H:%M')})")
-                last_tz_name = tz_name
-            if schedule != last_schedule:
-                print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule, tz)}")
-                last_schedule = schedule
+                now = datetime.now(tz)
+                current_key = (now.hour, now.minute)
+                schedule_times = [parse_hhmm(s) for s in schedule]
 
-            now = datetime.now(tz)
-            current_key = (now.hour, now.minute)
-            schedule_times = [parse_hhmm(s) for s in schedule]
+                if current_key in schedule_times and last_run_key != current_key:
+                    last_run_key = current_key
+                    stamp = now.strftime("%H:%M:%S")
+                    if not repo.has_pending_contacts(campaign_id):
+                        print(f"\n[{stamp}] Scheduled time reached, but there are no pending emails. Add emails (or Reset some) and the bot sends them at the next scheduled time.")
+                    else:
+                        print(f"\n[{stamp}] Scheduled time reached! Starting batch...")
+                        sent_in_cycle = send_batch(campaign)
 
-            if current_key in schedule_times and last_run_key != current_key:
-                last_run_key = current_key
-                print(f"\n[{now.strftime('%H:%M:%S')}] Scheduled time reached! Starting batch...")
-                sent_in_cycle = send_batch(campaign)
-
-                total, sent = repo.count_contacts(campaign_id)
-                print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
-                print(f"Overall progress: {sent}/{total} emails sent.")
-                if repo.has_pending_contacts(campaign_id):
-                    print(f"Waiting for next scheduled time: {next_schedule_label(schedule, tz)}\n")
-            else:
-                time.sleep(20)
+                        total, sent = repo.count_contacts(campaign_id)
+                        print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
+                        print(f"Overall progress: {sent}/{total} emails sent.")
+                        if repo.has_pending_contacts(campaign_id):
+                            print(f"Waiting for next scheduled time: {next_schedule_label(schedule, tz)}\n")
+                        else:
+                            print("All emails are sent. The bot stays on: add more emails and it sends them at the next scheduled time. Press Stop Bot when you want to stop it.\n")
+                else:
+                    time.sleep(20)
+            except Exception as e:
+                # Never let one failure kill the bot. Log it, wait a little, carry on.
+                print(f"[ERROR] {type(e).__name__}: {str(e).splitlines()[0][:200] if str(e) else ''} -- the bot keeps running and will retry in 30 seconds.", flush=True)
+                time.sleep(30)
     except KeyboardInterrupt:
         run_status = "stopped"
     finally:
-        repo.end_run(run_id, run_status)
+        try:
+            repo.end_run(run_id, run_status)
+        except Exception:
+            pass
 
-    print("\nNo pending contacts left. Script stopped.")
+    print("\nBot stopped.")
 
 
 if __name__ == "__main__":
