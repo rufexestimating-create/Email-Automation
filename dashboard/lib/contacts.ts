@@ -220,6 +220,15 @@ export async function renameBatch(campaignId: number, batchId: number, name: unk
   return clean;
 }
 
+/** Puts ONE contact back to "pending" so the bot sends to it again. Returns false if it was not found / already pending. */
+export async function resetContact(campaignId: number, contactId: number): Promise<boolean> {
+  const res = await pool.query(
+    "UPDATE contacts SET status = 'pending', sent_at = NULL WHERE id = $1 AND campaign_id = $2 AND status != 'pending'",
+    [contactId, campaignId]
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
 export async function resetSentToPending(campaignId: number, batchId: number | null = null): Promise<number> {
   const res = await pool.query(
     `UPDATE contacts SET status = 'pending', sent_at = NULL

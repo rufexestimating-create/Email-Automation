@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 interface Status { running: boolean; sent: number; total: number; percent: number; next_batch: string; timezone?: string; now?: string; timezone_set?: boolean; }
@@ -171,11 +172,16 @@ export default function Dashboard() {
             <p className="text-4xl font-black tabular-nums" style={{ color: "var(--fg)" }}>{status.next_batch}</p>
             {status.now && (
               <p className="text-xs mt-1.5" style={{ color: "var(--muted)" }}>
-                Time now: <b style={{ color: "var(--fg)" }}>{status.now}</b> · {(status.timezone ?? "UTC").replace(/_/g, " ")}
+                Time now: <b style={{ color: "var(--fg)" }}>{status.now}</b>
               </p>
             )}
           </div>
           <div className="sm:ml-auto flex flex-wrap items-center gap-3">
+            {/* Straight to the paste box on the Contacts page. Stands out when there are no emails yet. */}
+            <Link href="/contacts#import" className={`${status.total === 0 ? "btn-primary" : "btn-ghost"} text-sm`}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              Add Emails
+            </Link>
             {!status.running ? (
               <button onClick={startBot} className="btn-primary text-sm">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>

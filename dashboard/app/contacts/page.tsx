@@ -125,6 +125,18 @@ export default function ContactsPage() {
   const [msg, setMsg] = useState({ text: "", ok: true });
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const importRef = useRef<HTMLDivElement>(null);
+  const pasteRef = useRef<HTMLTextAreaElement>(null);
+
+  // Coming from the dashboard's "Add Emails" button (/contacts#import): jump to the paste box and put the cursor in it.
+  useEffect(() => {
+    if (window.location.hash !== "#import") return;
+    const t = setTimeout(() => {
+      importRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      pasteRef.current?.focus({ preventScroll: true });
+    }, 250);
+    return () => clearTimeout(t);
+  }, []);
 
   const notify = (text: string, ok = true) => {
     setMsg({ text, ok });
@@ -246,6 +258,22 @@ export default function ContactsPage() {
     try { await run(); } catch { notify("Something went wrong. Please try again.", false); }
     setConfirmBusy(false);
     setConfirm(null);
+  };
+
+  // Put ONE sent/failed email back to pending (no confirmation needed: nothing is lost)
+  const handleResetOne = async (c: Contact) => {
+    try {
+      const r = await fetch("/api/contacts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_contact", id: c.id }),
+      });
+      const d = await r.json();
+      notify(d.ok ? `${c.email} is pending again and will be sent in the next batch` : d.error || "Reset failed", !!d.ok);
+      await loadData();
+    } catch {
+      notify("Network error. Please try again.", false);
+    }
   };
 
   // Delete single contact
@@ -390,7 +418,7 @@ export default function ContactsPage() {
       </div>
 
       {/* Bulk Add / Import Section */}
-      <div className="card p-6 animate-fadeUp delay-200">
+      <div id="import" ref={importRef} className="card p-6 animate-fadeUp delay-200" style={{ scrollMarginTop: 110 }}>
         <div className="flex flex-wrap items-center justify-between gap-4 mb-5 border-b pb-4" style={{ borderColor: "var(--border)" }}>
           <div>
             <h2 className="font-bold text-lg" style={{ color: "var(--fg)" }}>➕ Add / Import Leads</h2>
@@ -445,6 +473,7 @@ export default function ContactsPage() {
                 </span>
               </div>
               <textarea
+                ref={pasteRef}
                 rows={5}
                 value={pasteText}
                 onChange={(e) => setPasteText(e.target.value)}
@@ -672,11 +701,22 @@ export default function ContactsPage() {
                       {c.sent_at ? fmtShort(c.sent_at) : "—"}
                     </td>
                     <td className="px-5 py-3.5">
-                      <button
-                        onClick={() => handleDelete(c)}
-                        className="text-xs font-bold text-red-500 hover:text-red-700 transition-opacity">
-                        Delete
-                      </button>
+                      <div className="flex items-center gap-4">
+                        {c.status !== "pending" && (
+                          <button
+                            onClick={() => handleResetOne(c)}
+                            title="Mark this email as pending again so the bot sends it once more"
+                            className="text-xs font-bold hover:opacity-70 transition-opacity whitespace-nowrap"
+                            style={{ color: "#3b82f6" }}>
+                            ↻ Reset
+                          </button>
+                        )}
+                        <button
+                          onClick={() => handleDelete(c)}
+                          className="text-xs font-bold text-red-500 hover:text-red-700 transition-opacity">
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

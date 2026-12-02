@@ -10,6 +10,7 @@ import {
   deleteBatch,
   renameBatch,
   resetSentToPending,
+  resetContact,
   clearContactsByStatus,
 } from "@/lib/contacts";
 
@@ -57,6 +58,13 @@ export async function POST(req: NextRequest) {
     if (body.action === "reset") {
       const count = await resetSentToPending(id, idOrNull(body.batch));
       return NextResponse.json({ ok: true, reset: count });
+    }
+
+    if (body.action === "reset_contact") {
+      const contactId = idOrNull(body.id);
+      if (!contactId) return NextResponse.json({ ok: false, error: "Contact id required" }, { status: 400 });
+      const changed = await resetContact(id, contactId);
+      return NextResponse.json({ ok: true, reset: changed ? 1 : 0 });
     }
 
     if (body.action === "rename_batch") {
