@@ -1,0 +1,38 @@
+# systemd unit for the dashboard (the dashboard starts/stops each user's Python bot as a child process).
+# Install: copy to /etc/systemd/system/power-automation.service, then
+#   systemctl daemon-reload && systemctl enable --now power-automation
+# Host-specific values (BIND_HOST, PORT) live in /etc/power-automation.env, not here.
+[Unit]
+Description=Power Automation (Next.js dashboard + email bots)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=powerauto
+Group=powerauto
+WorkingDirectory=/opt/power-automation/dashboard
+EnvironmentFile=/etc/power-automation.env
+Environment=NODE_ENV=production
+# The dashboard starts the bot with the command "python": put the venv first so it finds the right one.
+Environment=PATH=/opt/power-automation/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_OPTIONS=--max-old-space-size=300
+ExecStart=/usr/bin/node node_modules/next/dist/bin/next start -H ${BIND_HOST} -p ${PORT}
+Restart=on-failure
+RestartSec=5
+# Safety limits so this app can never starve other services on a shared server.
+# The bots are children of this service, so they count towards the same limit.
+MemoryMax=700M
+MemorySwapMax=0
+CPUWeight=50
+Nice=5
+OOMScoreAdjust=500
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
