@@ -1,0 +1,31 @@
+# ── Secrets: never upload ──
+.env
+.env.*
+!.env.example
+*.local
+
+# ── Dependencies and build output ──
+node_modules/
+.next/
+out/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+*.log
+
+# ── Old test version (contains real Gmail app passwords and contact lists) ──
+/bot.py
+/app.py
+/data/
+/fhf
+/templates/
+/email automation.csv
+
+# ── Local leftovers ──
+/_backup_inbox/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# One-time migration script from the old test version (has real Gmail app passwords inside)
+/db/migrate_from_files.py

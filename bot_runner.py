@@ -1,0 +1,236 @@
+import os
+import smtplib
+import sys
+import time
+from datetime import datetime
+
+from db import repo
+from mailer import build_email, is_local_url, normalize_base_url
+
+if len(sys.argv) < 2:
+    print("[ERROR] Usage: python bot_runner.py <campaign_key>")
+    sys.exit(1)
+CAMPAIGN_KEY = sys.argv[1]
+
+
+def build_signature(sender_name, title, company, phone):
+    """Sender name, then title, then 'Company | Phone' - empty parts are left out."""
+    lines = [p.strip() for p in (sender_name, title) if p and p.strip()]
+    tail = " | ".join(p.strip() for p in (company, phone) if p and p.strip())
+    if tail:
+        lines.append(tail)
+    return "\n".join(lines)
+
+
+def tracking_settings(campaign):
+    """(base_url, track_opens, track_clicks). base_url is None when tracking cannot work."""
+    base = normalize_base_url(os.environ.get("TRACKING_BASE_URL"))
+    opens, clicks = bool(campaign.get("track_opens")), bool(campaign.get("track_clicks"))
+    if not (opens or clicks):
+        return None, False, False
+    if not base:
+        return None, opens, clicks
+    if is_local_url(base) and os.environ.get("TRACKING_ALLOW_LOCAL") != "1":
+        return None, opens, clicks
+    return base, opens, clicks
+
+
+def describe_tracking(campaign):
+    base, opens, clicks = tracking_settings(campaign)
+    if not (opens or clicks):
+        return "Tracking: OFF (disabled in Settings) - emails go out as plain text."
+    raw = normalize_base_url(os.environ.get("TRACKING_BASE_URL"))
+    if not raw:
+        return "[WARNING] Tracking: OFF - TRACKING_BASE_URL is not set, so emails go out as plain text and opens/clicks are NOT recorded."
+    if not base:
+        return (f"[WARNING] Tracking: OFF - {raw} is a local address that recipients cannot reach. "
+                "Use a public https address (see Tracking page).")
+    parts = [n for n, on in (("opens", opens), ("clicks", clicks)) if on]
+    return f"Tracking: ON ({' + '.join(parts)}) via {base}"
+
+
+def parse_hhmm(s):
+    h, m = s.split(":")
+    return int(h), int(m)
+
+
+def load_campaign():
+    campaign = repo.get_campaign(CAMPAIGN_KEY)
+    if not campaign:
+        print(f"[ERROR] Unknown campaign '{CAMPAIGN_KEY}'")
+        sys.exit(1)
+    return campaign
+
+
+def next_schedule_label(schedule):
+    if not schedule:
+        return "none (add a time in Settings)"
+    now = datetime.now().strftime("%H:%M")
+    upcoming = [t for t in sorted(schedule) if t > now]
+    return upcoming[0] if upcoming else f"{sorted(schedule)[0]} (tomorrow)"
+
+
+def send_batch(campaign):
+    campaign_id = campaign["id"]
+    accounts = repo.get_accounts(campaign_id)
+    templates = repo.get_templates(campaign_id)
+    emails_per_account = campaign["emails_per_account"]
+    delay_seconds = campaign["delay_seconds"]
+    sig_title = campaign["signature_title"]
+    sig_company = campaign["label"]
+    sig_phone = campaign["phone"]
+
+    track_base, track_opens, track_clicks = tracking_settings(campaign)
+    print(describe_tracking(campaign))
+
+    if not accounts:
+        print("[ERROR] No sender accounts configured. Skipping batch.")
+        return 0
+    if not templates:
+        print("[ERROR] No templates configured. Skipping batch.")
+        return 0
+
+    sent_in_cycle = 0
+    for acc in accounts:
+        if not repo.has_pending_contacts(campaign_id):
+            break
+        try:
+            print(f"\nConnecting via {acc['email']}...")
+            server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
+            server.login(acc["email"], acc["app_password"])
+            print(f"Connected: {acc['email']}")
+        except Exception as e:
+            print(f"[LOGIN ERROR] {acc['email']}: {e}")
+            continue
+
+        sent_by_acc = 0
+        while sent_by_acc < emails_per_account:
+            contact = repo.next_pending_contact(campaign_id)
+            if not contact:
+                break
+
+            template = templates[(contact["position"] - 1) % len(templates)]
+            signature = build_signature(acc["name"], sig_title, sig_company, sig_phone)
+            msg, token, links = build_email(
+                sender_name=acc["name"], sender_email=acc["email"], to=contact["email"],
+                subject=template["subject"], body=template["body"], signature=signature,
+                base_url=track_base, track_opens=track_opens, track_clicks=track_clicks,
+            )
+            log_info = dict(recipient=contact["email"], sender=acc["email"], subject=template["subject"])
+
+            sent_ok = False
+            error = None
+            for attempt in (1, 2):
+                try:
+                    try:
+                        server.noop()
+                    except Exception:
+                        server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
+                        server.login(acc["email"], acc["app_password"])
+                    server.send_message(msg)
+                    sent_ok = True
+                    break
+                except Exception as e:
+                    error = e
+                    print(f"[ERROR] Attempt {attempt} for {contact['email']}: {e}")
+                    if attempt == 1:
+                        time.sleep(10)
+
+            if sent_ok:
+                print(f"[SUCCESS] Sent via {acc['email']} to: {contact['email']}")
+                repo.mark_contact(contact["id"], "sent")
+                repo.log_send(campaign_id, acc["id"], contact["id"], template["id"], "success", None,
+                              token=token, links=links, **log_info)
+                sent_by_acc += 1
+                sent_in_cycle += 1
+                time.sleep(delay_seconds)
+            else:
+                print(f"[SKIPPED] {contact['email']}")
+                repo.mark_contact(contact["id"], "failed")
+                repo.log_send(campaign_id, acc["id"], contact["id"], template["id"], "error", str(error), **log_info)
+
+        try:
+            server.quit()
+        except Exception:
+            pass
+        print(f"Closed {acc['email']}. Sent {sent_by_acc} emails.")
+
+    return sent_in_cycle
+
+
+def main():
+    campaign = load_campaign()
+    campaign_id = campaign["id"]
+    accounts = repo.get_accounts(campaign_id)
+
+    if not accounts:
+        print("[ERROR] No sender accounts configured. Add one on the Accounts page.")
+        sys.exit(1)
+
+    if not repo.get_templates(campaign_id):
+        print("[ERROR] No templates configured. Add one on the Templates page.")
+        sys.exit(1)
+    if not repo.has_pending_contacts(campaign_id):
+        print("[ERROR] No pending contacts. Add contacts on the Contacts page.")
+        sys.exit(1)
+
+    print(f"--- RUNNING LOGIN TEST FOR ALL {len(accounts)} ACCOUNTS ---")
+    for acc in accounts:
+        try:
+            print(f"Testing {acc['email']}...")
+            srv = smtplib.SMTP_SSL("smtp.gmail.com", 465)
+            srv.login(acc["email"], acc["app_password"])
+            srv.quit()
+            print(f"[SUCCESS] {acc['email']} OK")
+        except Exception as e:
+            print(f"[LOGIN ERROR] {acc['email']}: {e}")
+            sys.exit(1)
+    print(f"--- ALL {len(accounts)} LOGINS SUCCESSFUL ---")
+
+    total, sent = repo.count_contacts(campaign_id)
+    print(f"Loaded {total} contacts from database. Already sent: {sent}.")
+    print(describe_tracking(campaign))
+    print(f"Scheduler active. Schedule: {campaign['schedule']} | Next batch: {next_schedule_label(campaign['schedule'])}")
+
+    run_id = repo.start_run(campaign_id)
+    run_status = "finished"
+    last_run_key = None
+    last_schedule = list(campaign["schedule"])
+
+    try:
+        while True:
+            if not repo.has_pending_contacts(campaign_id):
+                break
+
+            campaign = load_campaign()
+            schedule = list(campaign["schedule"])
+            if schedule != last_schedule:
+                print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule)}")
+                last_schedule = schedule
+
+            now = datetime.now()
+            current_key = (now.hour, now.minute)
+            schedule_times = [parse_hhmm(s) for s in schedule]
+
+            if current_key in schedule_times and last_run_key != current_key:
+                last_run_key = current_key
+                print(f"\n[{now.strftime('%H:%M:%S')}] Scheduled time reached! Starting batch...")
+                sent_in_cycle = send_batch(campaign)
+
+                total, sent = repo.count_contacts(campaign_id)
+                print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
+                print(f"Overall progress: {sent}/{total} emails sent.")
+                if repo.has_pending_contacts(campaign_id):
+                    print(f"Waiting for next scheduled time: {next_schedule_label(schedule)}\n")
+            else:
+                time.sleep(20)
+    except KeyboardInterrupt:
+        run_status = "stopped"
+    finally:
+        repo.end_run(run_id, run_status)
+
+    print("\nNo pending contacts left. Script stopped.")
+
+
+if __name__ == "__main__":
+    main()
