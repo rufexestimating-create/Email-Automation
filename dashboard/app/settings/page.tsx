@@ -183,10 +183,9 @@ export default function SettingsPage() {
       </Section>
 
       {/* Tracking */}
-      <Section title="Email Tracking" desc="Find out which emails were opened and which links were clicked">
+      <Section title="Email Tracking" desc="Find out which of your emails were opened">
         {[
-          { key: "track_opens" as const, title: "Track opens", text: "Adds an invisible 1-pixel image. When the reader's email app loads it, the email counts as opened." },
-          { key: "track_clicks" as const, title: "Track link clicks", text: "Links in your template are routed through your dashboard so clicks can be counted. The reader still lands on the real page." },
+          { key: "track_opens" as const, title: "Track opens", text: "Hides a tiny invisible picture in the email. When the person opens the email and their email app shows that picture, your dashboard counts it as opened." },
         ].map((o) => (
           <label key={o.key} className="flex items-start gap-3 py-3 cursor-pointer select-none" style={{ borderTop: o.key === "track_opens" ? "none" : "1px solid var(--border)" }}>
             <input type="checkbox" className="mt-1 w-4 h-4 accent-orange-500" checked={config[o.key]}

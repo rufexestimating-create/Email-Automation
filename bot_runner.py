@@ -26,8 +26,9 @@ def build_signature(sender_name, title, company, phone):
 def tracking_settings(campaign):
     """(base_url, track_opens, track_clicks). base_url is None when tracking cannot work."""
     base = normalize_base_url(os.environ.get("TRACKING_BASE_URL"))
-    opens, clicks = bool(campaign.get("track_opens")), bool(campaign.get("track_clicks"))
-    if not (opens or clicks):
+    opens = bool(campaign.get("track_opens"))
+    clicks = False  # link-click tracking was removed: links in a template are always sent exactly as written
+    if not opens:
         return None, False, False
     if not base:
         return None, opens, clicks
@@ -42,7 +43,7 @@ def describe_tracking(campaign):
         return "Tracking: OFF (disabled in Settings) - emails go out as plain text."
     raw = normalize_base_url(os.environ.get("TRACKING_BASE_URL"))
     if not raw:
-        return "[WARNING] Tracking: OFF - TRACKING_BASE_URL is not set, so emails go out as plain text and opens/clicks are NOT recorded."
+        return "[WARNING] Tracking: OFF - TRACKING_BASE_URL is not set, so emails go out as plain text and opens are NOT recorded."
     if not base:
         return (f"[WARNING] Tracking: OFF - {raw} is a local address that recipients cannot reach. "
                 "Use a public https address (see Tracking page).")

@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
-type Filter = "all" | "opened" | "unopened" | "clicked" | "failed";
+type Filter = "all" | "opened" | "unopened" | "failed";
 
 interface Row {
   id: number; recipient: string; sender: string | null; subject: string | null;
@@ -19,7 +19,7 @@ interface Overview {
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "All" }, { key: "opened", label: "Opened" }, { key: "unopened", label: "Not opened" },
-  { key: "clicked", label: "Clicked" }, { key: "failed", label: "Failed" },
+  { key: "failed", label: "Failed" },
 ];
 
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
@@ -37,15 +37,14 @@ function Badge({ children, color }: { children: React.ReactNode; color: string }
 function rowBadge(r: Row) {
   if (r.status === "error") return <Badge color="#ef4444">Failed</Badge>;
   if (!r.tracked) return <Badge color="#94a3b8">Not tracked</Badge>;
-  if (r.clicks > 0) return <Badge color="#8b5cf6">Clicked</Badge>;
   if (r.opens > 0) return <Badge color="#22c55e">Opened</Badge>;
   return <Badge color="#f59e0b">Not opened yet</Badge>;
 }
 
 function Banner({ t }: { t: Overview["tracking"] }) {
-  let color = "#22c55e", title = "Tracking is working", text = `Opens and clicks are recorded through ${t.baseUrl}.`;
-  if (!t.opens && !t.clicks) {
-    color = "#94a3b8"; title = "Tracking is switched off"; text = "Turn it on in Settings to start recording opens and clicks. Emails currently go out as plain text.";
+  let color = "#22c55e", title = "Tracking is working", text = `Opens are recorded through ${t.baseUrl}.`;
+  if (!t.opens) {
+    color = "#94a3b8"; title = "Tracking is switched off"; text = "Turn on \"Track opens\" in Settings to start recording opens. Emails currently go out as plain text.";
   } else if (!t.baseUrl) {
     color = "#f59e0b"; title = "Tracking address not set";
     text = "Emails are going out as plain text and nothing is recorded. Set TRACKING_BASE_URL to the public address of this dashboard (steps below).";
@@ -116,15 +115,15 @@ export default function TrackingPage() {
   const cards = [
     { label: "Emails Sent", value: s ? s.sent.toLocaleString() : "—", sub: s?.failed ? `${s.failed} failed` : "delivered to Gmail", color: "var(--fg)" },
     { label: "Opened", value: s ? s.opened.toLocaleString() : "—", sub: s?.openRate != null ? `${s.openRate}% open rate` : "no tracked emails yet", color: "#22c55e" },
-    { label: "Clicked", value: s ? s.clicked.toLocaleString() : "—", sub: s?.clickRate != null ? `${s.clickRate}% click rate` : "no tracked emails yet", color: "#8b5cf6" },
     { label: "Not opened yet", value: s ? Math.max(0, s.tracked - s.opened).toLocaleString() : "—", sub: "of tracked emails", color: "#f59e0b" },
+    { label: "Failed", value: s ? s.failed.toLocaleString() : "—", sub: "could not be sent", color: "#ef4444" },
   ];
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div>
         <h1 className="text-3xl font-black tracking-tight" style={{ color: "var(--fg)" }}>Email Tracking</h1>
-        <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>See which emails were delivered, opened and clicked. Updates every 15 seconds.</p>
+        <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>See which emails were sent and which ones were opened. Updates every 15 seconds.</p>
       </div>
 
       {error && <div className="auth-error" role="alert">Could not load tracking data: {error}</div>}
@@ -169,7 +168,7 @@ export default function TrackingPage() {
           <table className="w-full text-sm">
             <thead>
               <tr style={{ borderBottom: "1px solid var(--border)" }}>
-                {["Recipient", "Sent by", "Template", "Sent", "Status", "Opens", "Clicks", "Last opened"].map((h) => (
+                {["Recipient", "Sent by", "Template", "Sent", "Status", "Opens", "Last opened"].map((h) => (
                   <th key={h} className="text-left px-4 py-3 text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap" style={{ color: "var(--muted)" }}>{h}</th>
                 ))}
               </tr>
@@ -183,19 +182,18 @@ export default function TrackingPage() {
                   <td className="px-4 py-3 text-xs whitespace-nowrap" style={{ color: "var(--muted)" }}>{fmt(r.sent_at)}</td>
                   <td className="px-4 py-3" title={r.status === "error" ? r.message ?? "" : undefined}>{rowBadge(r)}</td>
                   <td className="px-4 py-3 tabular-nums font-semibold" style={{ color: "var(--fg)" }}>{r.tracked ? r.opens : "—"}</td>
-                  <td className="px-4 py-3 tabular-nums font-semibold" style={{ color: "var(--fg)" }}>{r.tracked ? r.clicks : "—"}</td>
                   <td className="px-4 py-3 text-xs whitespace-nowrap" style={{ color: "var(--muted)" }}>{fmt(r.last_open)}</td>
                 </tr>
               ))}
               {data && data.rows.length === 0 && (
-                <tr><td colSpan={8} className="px-4 py-14 text-center text-sm" style={{ color: "var(--muted)" }}>
+                <tr><td colSpan={7} className="px-4 py-14 text-center text-sm" style={{ color: "var(--muted)" }}>
                   {data.summary.sent + data.summary.failed === 0
                     ? "Nothing sent yet. Emails will appear here as the bot sends them."
                     : "No emails match this filter."}
                 </td></tr>
               )}
               {!data && !error && (
-                <tr><td colSpan={8} className="px-4 py-14 text-center text-sm animate-pulse" style={{ color: "var(--muted)" }}>Loading…</td></tr>
+                <tr><td colSpan={7} className="px-4 py-14 text-center text-sm animate-pulse" style={{ color: "var(--muted)" }}>Loading…</td></tr>
               )}
             </tbody>
           </table>
@@ -227,7 +225,7 @@ export default function TrackingPage() {
             <li>Apple Mail can load images automatically, so some opens are counted when nobody read the email.</li>
             <li>Hits in the first 10 seconds after sending, and known security scanners, are ignored automatically.</li>
             <li>Opening the email from your own Sent folder can count as an open.</li>
-            <li>Tracked emails (images and rewritten links) can land in spam more often than plain text. If replies drop, switch tracking off in Settings.</li>
+            <li>Tracked emails (because of the tracking picture) can land in spam more often than plain text. If replies drop, switch tracking off in Settings.</li>
           </ul>
         </div>
       </div>
