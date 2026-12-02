@@ -15,10 +15,16 @@ function makePool(): Pool {
   const pool = new Pool({
     connectionString: url,
     ssl: isLocal ? undefined : { rejectUnauthorized: false }, // Supabase needs SSL
-    max: process.env.VERCEL ? 1 : 5,
+    // Small and short-lived: a hosted pooler only allows a handful of connections in total,
+    // and every browser tab polls the API every few seconds.
+    max: process.env.VERCEL ? 1 : 3,
+    idleTimeoutMillis: 5000,
+    connectionTimeoutMillis: 15000,
     // Set at connection start-up, so every query on every connection uses the right schema.
     options: `-c search_path=${SCHEMA},public`,
   });
+  // A dropped idle connection must not crash the whole server.
+  pool.on("error", (err) => console.error("pg pool error:", err.message));
   return pool;
 }
 

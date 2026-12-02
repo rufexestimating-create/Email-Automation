@@ -54,6 +54,18 @@ export async function getUserCampaign(userId: number): Promise<CampaignRow> {
   return created.rows[0];
 }
 
+const campaignIdCache = new Map<number, number>();
+
+/** Just the campaign id of the signed-in user (cached: a user's campaign never changes). */
+export async function currentCampaignId(): Promise<number> {
+  const userId = await currentUserId();
+  const cached = campaignIdCache.get(userId);
+  if (cached !== undefined) return cached;
+  const id = (await getUserCampaign(userId)).id;
+  campaignIdCache.set(userId, id);
+  return id;
+}
+
 /** The signed-in user's campaign. Throws UnauthorizedError if there is no valid session. */
 export async function currentCampaign(): Promise<CampaignRow> {
   return getUserCampaign(await currentUserId());
