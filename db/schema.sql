@@ -147,3 +147,6 @@ WITH days AS (
 UPDATE contacts c SET batch_id = m.id
 FROM made m JOIN days d ON d.campaign_id = m.campaign_id AND d.first_at = m.created_at
 WHERE c.batch_id IS NULL AND c.campaign_id = m.campaign_id AND date_trunc('day', c.created_at) = d.day;
+
+-- Timezone the schedule times are written in (IANA name such as Asia/Karachi). NULL = not set yet (treated as UTC).
+ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS timezone TEXT;

@@ -51,7 +51,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     const poll = () => fetch("/api/bot/status").then(r => r.json()).then(d => { setRunning(d.running); setTotalContacts(d.total ?? null); }).catch(() => {});
     poll();
     const t = setInterval(poll, 5000);
-    fetch("/api/config").then(r => r.json()).then(d => setAccounts(d.accounts?.length ?? 0)).catch(() => {});
+    fetch("/api/config").then(r => r.json()).then(d => {
+      setAccounts(d.accounts?.length ?? 0);
+      // Schedule times are read in the user's own timezone. First visit: take it from this browser.
+      if (d && d.timezone === null) {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (tz) fetch("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ timezone: tz }) }).catch(() => {});
+      }
+    }).catch(() => {});
     const onScroll = () => setScrolled(window.scrollY > 12);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });

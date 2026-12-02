@@ -16,6 +16,7 @@ export interface CampaignRow {
   user_id: number;
   track_opens: boolean;
   track_clicks: boolean;
+  timezone: string | null;
 }
 
 export class UnauthorizedError extends Error {

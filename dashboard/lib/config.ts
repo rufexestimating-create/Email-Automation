@@ -1,6 +1,7 @@
 import { pool } from "./db";
 import { CampaignRow, ValidationError } from "./campaign";
 import { trackingEnv } from "./tracking";
+import { validTimezone } from "./timezone";
 
 export interface Account {
   id: string;
@@ -30,6 +31,8 @@ export interface Config {
   delay_seconds: number;
   track_opens: boolean;
   track_clicks: boolean;
+  /** IANA name the schedule times are written in (e.g. Asia/Karachi). null = not set yet (UTC). */
+  timezone: string | null;
   /** Read-only: from the TRACKING_BASE_URL server setting. */
   tracking_url?: { url: string | null; local: boolean };
 }
@@ -74,6 +77,7 @@ export async function readConfig(campaign: CampaignRow): Promise<Config> {
     delay_seconds: campaign.delay_seconds,
     track_opens: campaign.track_opens,
     track_clicks: campaign.track_clicks,
+    timezone: campaign.timezone ?? null,
     tracking_url: { url: trackingEnv().baseUrl, local: trackingEnv().isLocal },
   };
 }
@@ -136,6 +140,13 @@ export async function writeConfig(campaign: CampaignRow, patch: Partial<Config>)
   const trackOpens = flag(patch.track_opens, campaign.track_opens);
   const trackClicks = flag(patch.track_clicks, campaign.track_clicks);
 
+  let timezone = campaign.timezone ?? null;
+  if (patch.timezone !== undefined) {
+    const tz = validTimezone(patch.timezone);
+    if (!tz) throw new ValidationError("Unknown timezone. Pick one from the list (for example Asia/Karachi).");
+    timezone = tz;
+  }
+
   const info = patch.campaign;
   const accounts = patch.accounts !== undefined ? cleanAccounts(patch.accounts) : null;
   const templates = patch.templates !== undefined ? cleanTemplates(patch.templates) : null;
@@ -148,9 +159,9 @@ export async function writeConfig(campaign: CampaignRow, patch: Partial<Config>)
       `UPDATE campaigns SET
          label = $1, signature_title = $2, phone = $3,
          schedule = $4, emails_per_account = $5, delay_seconds = $6,
-         track_opens = $7, track_clicks = $8,
+         track_opens = $7, track_clicks = $8, timezone = $9,
          updated_at = now()
-       WHERE id = $9`,
+       WHERE id = $10`,
       [
         info ? str(info.name, 200) : campaign.label,
         info ? str(info.signature_title, 200) : campaign.signature_title,
@@ -160,6 +171,7 @@ export async function writeConfig(campaign: CampaignRow, patch: Partial<Config>)
         delaySeconds,
         trackOpens,
         trackClicks,
+        timezone,
         campaign.id,
       ]
     );

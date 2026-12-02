@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 
-interface Status { running: boolean; sent: number; total: number; percent: number; next_batch: string; }
+interface Status { running: boolean; sent: number; total: number; percent: number; next_batch: string; timezone?: string; now?: string; timezone_set?: boolean; }
 interface LogEntry { time: string; msg: string; }
 
 function logColor(msg: string) {
@@ -169,6 +169,11 @@ export default function Dashboard() {
           <div>
             <p className="text-xs font-bold uppercase tracking-widest mb-1" style={{ color: "var(--muted)" }}>Next Scheduled Batch</p>
             <p className="text-4xl font-black tabular-nums" style={{ color: "var(--fg)" }}>{status.next_batch}</p>
+            {status.now && (
+              <p className="text-xs mt-1.5" style={{ color: "var(--muted)" }}>
+                Time now: <b style={{ color: "var(--fg)" }}>{status.now}</b> · {(status.timezone ?? "UTC").replace(/_/g, " ")}
+              </p>
+            )}
           </div>
           <div className="sm:ml-auto flex flex-wrap items-center gap-3">
             {!status.running ? (

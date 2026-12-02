@@ -2,6 +2,7 @@ import { ChildProcess, spawn } from "child_process";
 import path from "path";
 import { pool } from "./db";
 import type { CampaignRow } from "./campaign";
+import { clockIn } from "./timezone";
 
 export interface LogEntry {
   time: string;
@@ -12,6 +13,8 @@ interface BotState {
   process: ChildProcess | null;
   logs: LogEntry[];
   running: boolean;
+  /** Timezone used for the time shown on each log line. */
+  tz?: string | null;
 }
 
 declare global {
@@ -43,7 +46,7 @@ const SCRIPT = path.join(process.cwd(), "..", "bot_runner.py");
 const CWD = path.join(process.cwd(), "..");
 
 function log(bot: BotState, msg: string) {
-  bot.logs.push({ time: new Date().toLocaleTimeString("en-US", { hour12: false }), msg });
+  bot.logs.push({ time: clockIn(bot.tz), msg });
   if (bot.logs.length > 1000) bot.logs = bot.logs.slice(-1000);
 }
 
@@ -60,6 +63,7 @@ export function startBot(campaign: CampaignRow): { ok: boolean; msg?: string } {
 
   bot.logs = [];
   bot.running = true;
+  bot.tz = campaign.timezone;
 
   const proc = spawn("python", ["-u", SCRIPT, campaign.key], { cwd: CWD });
   bot.process = proc;

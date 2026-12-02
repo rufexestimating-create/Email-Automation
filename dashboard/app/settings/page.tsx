@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 interface Campaign { name: string; signature_title: string; phone: string; }
 interface Config {
   campaign: Campaign; schedule: string[]; emails_per_account: number; delay_seconds: number; accounts: unknown[];
-  track_opens: boolean; track_clicks: boolean; tracking_url?: { url: string | null; local: boolean };
+  track_opens: boolean; track_clicks: boolean; timezone: string | null; tracking_url?: { url: string | null; local: boolean };
 }
 
 function Section({ title, desc, children }: { title: string; desc: string; children: React.ReactNode }) {
@@ -26,6 +26,9 @@ export default function SettingsPage() {
   // Typed values stay as text so the user can clear/retype freely; they are checked when saved.
   const [perText, setPerText] = useState("");
   const [delayText, setDelayText] = useState("");
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((x) => x + 1), 15000); return () => clearInterval(t); }, []);
+  const browserTz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
 
   const showNotif = (text: string, ok = true) => { setMsg({ text, ok }); setTimeout(() => setMsg({ text: "", ok: true }), 3000); };
   const load = async () => { const r = await fetch("/api/config"); setConfig(await r.json()); };
@@ -62,6 +65,16 @@ export default function SettingsPage() {
     await savePartial({ schedule: [...config.schedule, newTime].sort() });
     setNewTime("");
   };
+  const activeTz = config.timezone ?? browserTz;
+  // Plain computation (not a hook): this runs after the early return above, where hooks are not allowed.
+  const supported = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+  const zones = Array.from(new Set([...supported, "UTC", activeTz])).sort();
+  const nowThere = (() => {
+    void tick;
+    try { return new Intl.DateTimeFormat("en-GB", { timeZone: activeTz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()); }
+    catch { return "--:--"; }
+  })();
+
   const saveSend = () => {
     const per = perText.trim(), delay = delayText.trim();
     if (!/^\d+$/.test(per) || Number(per) < 1) return showNotif("Emails per account must be a whole number, 1 or more", false);
@@ -108,6 +121,24 @@ export default function SettingsPage() {
 
       {/* Schedule */}
       <Section title="Send Schedule" desc="Bot will automatically send a batch at each time below">
+        <div className="flex flex-wrap items-end gap-4 mb-5 p-4 rounded-xl" style={{ background: "var(--surface2)", border: "1px solid var(--border)" }}>
+          <div className="flex-1 min-w-[220px]">
+            <label className="label">Your timezone</label>
+            <select className="input" value={activeTz} onChange={(e) => savePartial({ timezone: e.target.value })}>
+              {zones.map((z) => <option key={z} value={z}>{z.replace(/_/g, " ")}</option>)}
+            </select>
+          </div>
+          <div>
+            <p className="label">Time there now</p>
+            <p className="text-2xl font-black tabular-nums leading-[42px]" style={{ color: "var(--fg)" }}>{nowThere}</p>
+          </div>
+          {config.timezone !== browserTz && (
+            <button onClick={() => savePartial({ timezone: browserTz })} className="btn-ghost text-xs px-3 py-2">Use this device ({browserTz.replace(/_/g, " ")})</button>
+          )}
+          <p className="basis-full text-xs" style={{ color: "var(--muted)" }}>
+            The times below are in this timezone. The bot runs on a server in another country, so it needs to know yours.
+          </p>
+        </div>
         <div className="flex flex-wrap gap-2 mb-4">
           {config.schedule.length === 0 && <p className="text-sm" style={{ color: "var(--muted)" }}>No schedule times set.</p>}
           {config.schedule.map((t) => (

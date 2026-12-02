@@ -3,6 +3,7 @@ import smtplib
 import sys
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from db import repo
 from mailer import build_email, is_local_url, normalize_base_url
@@ -62,10 +63,20 @@ def load_campaign():
     return campaign
 
 
-def next_schedule_label(schedule):
+def campaign_tz(campaign):
+    """The timezone the user's schedule times are written in (their own clock, not the server's)."""
+    name = (campaign.get("timezone") or "").strip() or "UTC"
+    try:
+        return ZoneInfo(name), name
+    except (ZoneInfoNotFoundError, ValueError):
+        print(f"[WARNING] Unknown timezone '{name}', using UTC instead. Fix it in Settings.")
+        return ZoneInfo("UTC"), "UTC"
+
+
+def next_schedule_label(schedule, tz):
     if not schedule:
         return "none (add a time in Settings)"
-    now = datetime.now().strftime("%H:%M")
+    now = datetime.now(tz).strftime("%H:%M")
     upcoming = [t for t in sorted(schedule) if t > now]
     return upcoming[0] if upcoming else f"{sorted(schedule)[0]} (tomorrow)"
 
@@ -190,12 +201,17 @@ def main():
     total, sent = repo.count_contacts(campaign_id)
     print(f"Loaded {total} contacts from database. Already sent: {sent}.")
     print(describe_tracking(campaign))
-    print(f"Scheduler active. Schedule: {campaign['schedule']} | Next batch: {next_schedule_label(campaign['schedule'])}")
+    tz, tz_name = campaign_tz(campaign)
+    if not campaign.get("timezone"):
+        print("[WARNING] No timezone saved yet: times are read as UTC. Open the dashboard once so it can set yours.")
+    print(f"Timezone: {tz_name} | time now there: {datetime.now(tz).strftime('%H:%M')}")
+    print(f"Scheduler active. Schedule: {campaign['schedule']} | Next batch: {next_schedule_label(campaign['schedule'], tz)}")
 
     run_id = repo.start_run(campaign_id)
     run_status = "finished"
     last_run_key = None
     last_schedule = list(campaign["schedule"])
+    last_tz_name = tz_name
 
     try:
         while True:
@@ -204,11 +220,15 @@ def main():
 
             campaign = load_campaign()
             schedule = list(campaign["schedule"])
+            tz, tz_name = campaign_tz(campaign)
+            if tz_name != last_tz_name:
+                print(f"Timezone is now {tz_name} (time there: {datetime.now(tz).strftime('%H:%M')})")
+                last_tz_name = tz_name
             if schedule != last_schedule:
-                print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule)}")
+                print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule, tz)}")
                 last_schedule = schedule
 
-            now = datetime.now()
+            now = datetime.now(tz)
             current_key = (now.hour, now.minute)
             schedule_times = [parse_hhmm(s) for s in schedule]
 
@@ -221,7 +241,7 @@ def main():
                 print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
                 print(f"Overall progress: {sent}/{total} emails sent.")
                 if repo.has_pending_contacts(campaign_id):
-                    print(f"Waiting for next scheduled time: {next_schedule_label(schedule)}\n")
+                    print(f"Waiting for next scheduled time: {next_schedule_label(schedule, tz)}\n")
             else:
                 time.sleep(20)
     except KeyboardInterrupt:
