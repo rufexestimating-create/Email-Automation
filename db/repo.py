@@ -86,6 +86,49 @@ def log_send(campaign_id, account_id, contact_id, template_id, status, message,
         )
 
 
+def accounts_with_recent_sends(campaign_id, days=3):
+    """Active sender accounts that delivered at least one email in the last `days` days (their inbox may hold bounces)."""
+    with get_conn() as conn:
+        return conn.execute(
+            "SELECT a.* FROM accounts a "
+            "WHERE a.campaign_id = %s AND a.active = true AND EXISTS ("
+            "  SELECT 1 FROM send_logs s WHERE s.account_id = a.id AND s.status = 'success' "
+            "  AND s.created_at > now() - make_interval(days => %s)) "
+            "ORDER BY a.sort_order, a.id",
+            (campaign_id, days),
+        ).fetchall()
+
+
+def mark_bounced(campaign_id, sender, recipient, reason, bounced_at):
+    """Turns the email this bounce belongs to from 'sent' into 'failed'.
+
+    Matches the latest successful send from `sender` to `recipient` made before the bounce arrived
+    (5 min slack for clock differences) and at most 3 days earlier. Already-failed sends are not
+    touched, so reading the same bounce again changes nothing. Returns True when a send was updated.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            "UPDATE send_logs SET status = 'error', message = %s "
+            "WHERE id = ("
+            "  SELECT id FROM send_logs "
+            "  WHERE campaign_id = %s AND status = 'success' AND lower(sender) = lower(%s) "
+            "    AND lower(recipient) = lower(%s) "
+            "    AND created_at <= %s + interval '5 minutes' AND created_at >= %s - interval '3 days' "
+            "  ORDER BY created_at DESC LIMIT 1) "
+            "RETURNING contact_id",
+            (f"Bounced: {reason}" if reason else "Bounced: address could not receive the email",
+             campaign_id, sender, recipient, bounced_at, bounced_at),
+        ).fetchone()
+        if not row:
+            return False
+        if row["contact_id"]:
+            conn.execute(
+                "UPDATE contacts SET status = 'failed' WHERE id = %s AND status = 'sent'",
+                (row["contact_id"],),
+            )
+        return True
+
+
 def start_run(campaign_id):
     with get_conn() as conn:
         row = conn.execute(

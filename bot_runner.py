@@ -1,10 +1,12 @@
 import os
 import smtplib
 import sys
+import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from bounces import fetch_bounces
 from db import repo
 from mailer import build_email, is_local_url, normalize_base_url
 
@@ -130,25 +132,22 @@ def send_batch(campaign):
             )
             log_info = dict(recipient=contact["email"], sender=acc["email"], subject=template["subject"])
 
-            sent_ok = False
+            # One attempt only: if Gmail refuses the email, it counts as Failed straight away (no hidden retry).
+            # A dropped connection is re-opened first, so that alone does not fail an email.
             error = None
-            for attempt in (1, 2):
+            try:
                 try:
-                    try:
-                        server.noop()
-                    except Exception:
-                        server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
-                        server.login(acc["email"], acc["app_password"])
-                    server.send_message(msg)
-                    sent_ok = True
-                    break
-                except Exception as e:
-                    error = e
-                    print(f"[ERROR] Attempt {attempt} for {contact['email']}: {e}")
-                    if attempt == 1:
-                        time.sleep(10)
+                    server.noop()
+                except Exception:
+                    server = smtplib.SMTP_SSL("smtp.gmail.com", 465)
+                    server.login(acc["email"], acc["app_password"])
+                refused = server.send_message(msg)
+                if refused:  # Gmail accepted the message but rejected this recipient
+                    error = smtplib.SMTPRecipientsRefused(refused)
+            except Exception as e:
+                error = e
 
-            if sent_ok:
+            if error is None:
                 print(f"[SUCCESS] Sent via {acc['email']} to: {contact['email']}")
                 repo.mark_contact(contact["id"], "sent")
                 repo.log_send(campaign_id, acc["id"], contact["id"], template["id"], "success", None,
@@ -157,9 +156,15 @@ def send_batch(campaign):
                 sent_in_cycle += 1
                 time.sleep(delay_seconds)
             else:
-                print(f"[SKIPPED] {contact['email']}")
+                reason = describe_send_error(error)
+                print(f"[FAILED] {contact['email']}: {reason}")
                 repo.mark_contact(contact["id"], "failed")
-                repo.log_send(campaign_id, acc["id"], contact["id"], template["id"], "error", str(error), **log_info)
+                repo.log_send(campaign_id, acc["id"], contact["id"], template["id"], "error", reason, **log_info)
+                if not isinstance(error, smtplib.SMTPRecipientsRefused):
+                    # The problem is this sender account (daily limit, blocked, connection), not the recipient.
+                    # Stop using it for this batch so the rest of the list is not marked failed for nothing.
+                    print(f"[WARNING] {acc['email']} cannot send right now. Moving to the next account.")
+                    break
 
         try:
             server.quit()
@@ -168,6 +173,43 @@ def send_batch(campaign):
         print(f"Closed {acc['email']}. Sent {sent_by_acc} emails.")
 
     return sent_in_cycle
+
+
+def describe_send_error(error):
+    """Short, readable reason shown on the Tracking page when an email failed."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        parts = []
+        for rcpt, (code, text) in error.recipients.items():
+            msg = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+            parts.append(f"{code} {msg}")
+        return ("Recipient refused: " + "; ".join(parts))[:300]
+    if isinstance(error, smtplib.SMTPResponseException):
+        text = error.smtp_error.decode("utf-8", "replace") if isinstance(error.smtp_error, bytes) else str(error.smtp_error)
+        return f"{error.smtp_code} {' '.join(text.split())}"[:300]
+    return f"{type(error).__name__}: {' '.join(str(error).split())}"[:300]
+
+
+BOUNCE_CHECK_EVERY = 300  # seconds
+
+
+def check_bounces(campaign_id):
+    """Reads mailer-daemon notifications in each sender's inbox and marks those emails as Failed."""
+    for acc in repo.accounts_with_recent_sends(campaign_id):
+        try:
+            bounces = fetch_bounces(acc["email"], acc["app_password"])
+        except Exception as e:
+            print(f"[WARNING] Could not check bounces for {acc['email']}: {' '.join(str(e).split())[:160]}", flush=True)
+            continue
+        for rcpt, reason, bounced_at in bounces:
+            if repo.mark_bounced(campaign_id, acc["email"], rcpt, reason, bounced_at):
+                print(f"[FAILED] {rcpt} bounced (sent via {acc['email']}): {reason[:160]}", flush=True)
+
+
+def safe_check_bounces(campaign_id):
+    try:
+        check_bounces(campaign_id)
+    except Exception as e:
+        print(f"[WARNING] Bounce check skipped: {type(e).__name__}: {' '.join(str(e).split())[:160]}", flush=True)
 
 
 def startup_login_test(accounts):
@@ -235,6 +277,8 @@ def main():
     last_run_key = None
     last_schedule = list(campaign["schedule"])
     last_tz_name = tz_name
+    last_bounce_check = float("-inf")  # first check right after start
+    bounce_thread = None
 
     try:
         while True:
@@ -252,6 +296,12 @@ def main():
                 now = datetime.now(tz)
                 current_key = (now.hour, now.minute)
                 schedule_times = [parse_hhmm(s) for s in schedule]
+
+                # Bounce check runs in the background so a slow inbox never makes the bot miss a scheduled time.
+                if time.monotonic() - last_bounce_check >= BOUNCE_CHECK_EVERY and not (bounce_thread and bounce_thread.is_alive()):
+                    last_bounce_check = time.monotonic()
+                    bounce_thread = threading.Thread(target=safe_check_bounces, args=(campaign_id,), daemon=True)
+                    bounce_thread.start()
 
                 if current_key in schedule_times and last_run_key != current_key:
                     last_run_key = current_key

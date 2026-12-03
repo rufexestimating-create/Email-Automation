@@ -1,5 +1,6 @@
 import os
 import re
+import threading
 import time
 
 import psycopg
@@ -43,11 +44,13 @@ class _SharedConnection(psycopg.Connection):
 
 
 _conn = None
+_lock = threading.RLock()  # the bot's bounce check runs in a second thread
 
 
 def _drop():
     global _conn
-    old, _conn = _conn, None
+    with _lock:
+        old, _conn = _conn, None
     try:
         if old is not None:
             old.close()
@@ -78,7 +81,8 @@ def _connect():
 def get_conn():
     """The process-wide connection (opened on first use, reopened if it was lost)."""
     global _conn
-    if _conn is None or _conn.closed or _conn.broken:
-        _drop()
-        _conn = _connect()
-    return _conn
+    with _lock:
+        if _conn is None or _conn.closed or _conn.broken:
+            _drop()
+            _conn = _connect()
+        return _conn
