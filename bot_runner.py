@@ -256,15 +256,15 @@ def startup():
         print("[WARNING] No timezone saved yet: times are read as UTC. Open the dashboard once so it can set yours.")
     print(f"Timezone: {tz_name} | time now there: {datetime.now(tz).strftime('%H:%M')}")
     print(f"Scheduler active. Schedule: {campaign['schedule']} | Next batch: {next_schedule_label(campaign['schedule'], tz)}")
-    print("The bot stays on until you press Stop Bot.")
+    print("The bot will stop automatically after all scheduled times are done.")
 
     run_id = repo.start_run(campaign_id)
     return campaign, campaign_id, tz, tz_name, run_id
 
 
 def main():
-    """Runs until the user presses Stop Bot. Nothing (no emails left, no accounts yet, a login that fails,
-    a database hiccup...) makes it quit on its own: it logs the problem and keeps waiting."""
+    """Runs through every scheduled time once, then stops automatically.
+    The user starts the bot each day; it fires each scheduled slot once and exits."""
     while True:
         try:
             campaign, campaign_id, tz, tz_name, run_id = startup()
@@ -275,6 +275,7 @@ def main():
 
     run_status = "stopped"
     last_run_key = None
+    completed_times = set()
     last_schedule = list(campaign["schedule"])
     last_tz_name = tz_name
     last_bounce_check = float("-inf")  # first check right after start
@@ -291,7 +292,12 @@ def main():
                     last_tz_name = tz_name
                 if schedule != last_schedule:
                     print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule, tz)}")
+                    completed_times &= set(parse_hhmm(s) for s in schedule)
                     last_schedule = schedule
+
+                if not schedule:
+                    time.sleep(20)
+                    continue
 
                 now = datetime.now(tz)
                 current_key = (now.hour, now.minute)
@@ -303,8 +309,15 @@ def main():
                     bounce_thread = threading.Thread(target=safe_check_bounces, args=(campaign_id,), daemon=True)
                     bounce_thread.start()
 
+                # Mark any scheduled time that is already past (before the bot started) as completed
+                # so we don't wait for times that have already passed today.
+                for st in schedule_times:
+                    if st < current_key and st not in completed_times and last_run_key != st:
+                        completed_times.add(st)
+
                 if current_key in schedule_times and last_run_key != current_key:
                     last_run_key = current_key
+                    completed_times.add(current_key)
                     stamp = now.strftime("%H:%M:%S")
                     if not repo.has_pending_contacts(campaign_id):
                         print(f"\n[{stamp}] Scheduled time reached, but there are no pending emails. Add emails (or Reset some) and the bot sends them at the next scheduled time.")
@@ -315,14 +328,23 @@ def main():
                         total, sent = repo.count_contacts(campaign_id)
                         print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
                         print(f"Overall progress: {sent}/{total} emails sent.")
-                        if repo.has_pending_contacts(campaign_id):
-                            print(f"Waiting for next scheduled time: {next_schedule_label(schedule, tz)}\n")
-                        else:
-                            print("All emails are sent. The bot stays on: add more emails and it sends them at the next scheduled time. Press Stop Bot when you want to stop it.\n")
+                        remaining_times = [t for t in schedule if parse_hhmm(t) not in completed_times]
+                        if remaining_times:
+                            print(f"Waiting for next scheduled time: {remaining_times[0]}\n")
+
+                    # Check if all scheduled times are done
+                    if set(schedule_times) <= completed_times:
+                        print(f"\nAll {len(schedule_times)} scheduled times completed for this session. Bot stopping automatically.")
+                        run_status = "completed"
+                        return
                 else:
+                    # Also check after skipping past times
+                    if set(schedule_times) <= completed_times:
+                        print(f"\nAll {len(schedule_times)} scheduled times have already passed. Bot stopping automatically.")
+                        run_status = "completed"
+                        return
                     time.sleep(20)
             except Exception as e:
-                # Never let one failure kill the bot. Log it, wait a little, carry on.
                 print(f"[ERROR] {type(e).__name__}: {str(e).splitlines()[0][:200] if str(e) else ''} -- the bot keeps running and will retry in 30 seconds.", flush=True)
                 time.sleep(30)
     except KeyboardInterrupt:
