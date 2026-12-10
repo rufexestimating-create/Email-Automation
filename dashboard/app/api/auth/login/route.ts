@@ -30,14 +30,20 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const user = await verifyLogin(email, password);
-    if (!user) {
+    const result = await verifyLogin(email, password);
+    if (!result) {
       recordHit(key, WINDOW_MS);
       return fail("Invalid email or password", 401);
     }
     clearHits(key);
-    const res = NextResponse.json({ ok: true, user });
-    res.cookies.set(SESSION_COOKIE, await createSessionToken(user), sessionCookieOptions);
+    if (!result.emailVerified) {
+      return NextResponse.json(
+        { ok: false, error: "Confirm your email address before logging in.", unverified: true },
+        { status: 403 }
+      );
+    }
+    const res = NextResponse.json({ ok: true, user: result.user });
+    res.cookies.set(SESSION_COOKIE, await createSessionToken(result.user), sessionCookieOptions);
     return res;
   } catch {
     return fail("Login failed. Please try again.", 500);
