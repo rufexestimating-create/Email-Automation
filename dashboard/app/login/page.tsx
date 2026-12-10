@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import AuthShell from "@/components/auth/AuthShell";
 import PasswordField from "@/components/auth/PasswordField";
 import { validateEmail } from "@/lib/validation";
@@ -15,7 +15,12 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [unverified, setUnverified] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setConfirmed(new URLSearchParams(window.location.search).get("verified") === "1");
+  }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -51,6 +56,10 @@ export default function LoginPage() {
       <p className="text-sm mt-1 mb-5" style={{ color: "var(--muted)" }}>Log in to manage your email campaigns.</p>
 
       <form onSubmit={submit} className="space-y-3.5" noValidate>
+        {confirmed && !error && (
+          <div className="auth-note" role="status">Email confirmed. Log in to continue.</div>
+        )}
+
         {error && (
           <div className="auth-error" role="alert">
             {error}
