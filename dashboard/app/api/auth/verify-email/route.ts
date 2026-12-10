@@ -7,13 +7,14 @@ import { appUrl } from "@/lib/appUrl";
 export async function GET(req: NextRequest) {
   const token = req.nextUrl.searchParams.get("token") || "";
   // Behind the reverse proxy the request origin is the private bind address, which no browser can reach.
-  const to = (status: string) => NextResponse.redirect(`${appUrl(req)}/verify-email?status=${status}`);
+  const base = appUrl(req);
 
   try {
     const user = await consumeVerificationToken(token);
-    return to(user ? "ok" : "invalid");
+    // Confirmed accounts go straight to the login page; only failures need explaining on their own page.
+    return NextResponse.redirect(user ? `${base}/login?verified=1` : `${base}/verify-email?status=invalid`);
   } catch (e) {
     console.error("[verify-email]", e instanceof Error ? e.message : e);
-    return to("error");
+    return NextResponse.redirect(`${base}/verify-email?status=error`);
   }
 }
