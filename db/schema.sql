@@ -150,3 +150,30 @@ WHERE c.batch_id IS NULL AND c.campaign_id = m.campaign_id AND date_trunc('day',
 
 -- Timezone the schedule times are written in (IANA name such as Asia/Karachi). NULL = not set yet (treated as UTC).
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS timezone TEXT;
+
+-- Password reset tokens (one-time use, 1 hour expiry)
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_prt_token ON password_reset_tokens (token) WHERE used_at IS NULL;
+
+-- ───────────── Email verification ─────────────
+-- NULL = not verified yet. Accounts that existed before this column are treated as verified,
+-- so adding verification does not lock anyone out.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS email_verification_tokens (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_evt_token ON email_verification_tokens (token) WHERE used_at IS NULL;
