@@ -48,7 +48,8 @@ export async function POST(req: NextRequest) {
   // The account exists but stays unverified until the emailed link is opened, so no session is issued here.
   try {
     const token = await createVerificationToken(userId);
-    await sendVerificationEmail(email, name, `${appUrl(req)}/verify-email?token=${token}`);
+    // The API route consumes the token; /verify-email is only the page it redirects to afterwards.
+    await sendVerificationEmail(email, name, `${appUrl(req)}/api/auth/verify-email?token=${token}`);
   } catch (e) {
     console.error("[signup] verification email failed:", e instanceof Error ? e.message : e);
     return NextResponse.json(
