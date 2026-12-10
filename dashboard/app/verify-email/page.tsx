@@ -1,24 +1,22 @@
-"use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { redirect } from "next/navigation";
 import AuthShell from "@/components/auth/AuthShell";
 
 const MESSAGES: Record<string, { title: string; body: string }> = {
-  ok: { title: "Email confirmed", body: "Your account is active. Log in to start sending campaigns." },
   invalid: { title: "Link no longer works", body: "This confirmation link is invalid, already used, or older than 24 hours. Request a new one from the login page." },
   error: { title: "Something went wrong", body: "We could not confirm your email just now. Please try the link again in a few minutes." },
 };
 
-export default function VerifyEmailPage() {
-  const [status, setStatus] = useState("");
+export default function VerifyEmailPage({
+  searchParams,
+}: {
+  searchParams: { token?: string; status?: string };
+}) {
+  // Confirmation links sent before the path was corrected point here instead of at the API route,
+  // which is what actually spends the token. Redirecting on the server keeps them working.
+  if (searchParams.token) redirect(`/api/auth/verify-email?token=${encodeURIComponent(searchParams.token)}`);
 
-  useEffect(() => {
-    setStatus(new URLSearchParams(window.location.search).get("status") || "invalid");
-  }, []);
-
-  if (!status) return <AuthShell><p className="text-sm" style={{ color: "var(--muted)" }}>Checking…</p></AuthShell>;
-
-  const m = MESSAGES[status] ?? MESSAGES.invalid;
+  const m = MESSAGES[searchParams.status ?? ""] ?? MESSAGES.invalid;
 
   return (
     <AuthShell>
