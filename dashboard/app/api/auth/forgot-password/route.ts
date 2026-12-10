@@ -4,15 +4,9 @@ import { createResetToken } from "@/lib/resetTokens";
 import { sendPasswordResetEmail } from "@/lib/mailer";
 import { validateEmail } from "@/lib/validation";
 import { clientIp, isLimited, recordHit } from "@/lib/rateLimit";
-import { trackingEnv } from "@/lib/tracking";
+import { appUrl } from "@/lib/appUrl";
 
 const fail = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status });
-
-/** Never built from request headers: a forged Host/Origin would send the victim's reset link to another site. */
-function appUrl(req: NextRequest): string {
-  const fromEnv = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
-  return fromEnv || trackingEnv().baseUrl || req.nextUrl.origin;
-}
 
 export async function POST(req: NextRequest) {
   let body: Record<string, unknown>;
