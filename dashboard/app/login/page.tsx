@@ -14,11 +14,13 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [unverified, setUnverified] = useState(false);
   const [loading, setLoading] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setUnverified(false);
     const bad = validateEmail(email) ?? (password ? null : "Enter your password");
     if (bad) { setError(bad); return; }
 
@@ -30,7 +32,12 @@ export default function LoginPage() {
         body: JSON.stringify({ email, password }),
       });
       const d = await r.json().catch(() => ({}));
-      if (!r.ok || !d.ok) { setError(d.error || "Login failed"); setLoading(false); return; }
+      if (!r.ok || !d.ok) {
+        setError(d.error || "Login failed");
+        setUnverified(Boolean(d.unverified));
+        setLoading(false);
+        return;
+      }
       window.location.href = nextPath();
     } catch {
       setError("Network error. Please try again.");
@@ -44,7 +51,17 @@ export default function LoginPage() {
       <p className="text-sm mt-1 mb-5" style={{ color: "var(--muted)" }}>Log in to manage your email campaigns.</p>
 
       <form onSubmit={submit} className="space-y-3.5" noValidate>
-        {error && <div className="auth-error" role="alert">{error}</div>}
+        {error && (
+          <div className="auth-error" role="alert">
+            {error}
+            {unverified && (
+              <>
+                {" "}
+                <Link href={`/check-email?email=${encodeURIComponent(email)}`} className="auth-link">Resend the link</Link>
+              </>
+            )}
+          </div>
+        )}
 
         <div>
           <label htmlFor="email" className="auth-label">Email</label>
@@ -53,7 +70,8 @@ export default function LoginPage() {
         </div>
 
         <PasswordField id="password" label="Password" value={password} onChange={setPassword}
-          autoComplete="current-password" placeholder="Your password" />
+          autoComplete="current-password" placeholder="Your password"
+          labelAction={<Link href="/forgot-password" className="auth-link text-xs">Forgot password?</Link>} />
 
         <button type="submit" className="auth-btn" disabled={loading}>{loading ? "Logging in…" : "Log in"}</button>
       </form>
