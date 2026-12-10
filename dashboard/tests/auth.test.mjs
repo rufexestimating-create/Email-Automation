@@ -127,19 +127,42 @@ test("verify-email: unknown and expired tokens are refused", async () => {
   assert.equal(after[0].email_verified_at, null, "a refused token must not verify the account");
 });
 
-test("verify-email: a valid token verifies the account, works only once, and then login succeeds", async () => {
+test("verify-email: a valid token verifies the account and sends the person to the login page", async () => {
   const { rows } = await db.query("SELECT id FROM users WHERE email = $1", [UNVERIFIED_EMAIL]);
   const token = await makeVerifyToken(rows[0].id);
 
   const r = await fetch(`${BASE}/api/auth/verify-email?token=${token}`, { redirect: "manual" });
-  assert.match(r.headers.get("location"), /status=ok/);
+  assert.match(r.headers.get("location"), /\/login\?verified=1/);
 
+  // A mail scanner may open the link before the person does, so the second visit must not look like a failure.
   const again = await fetch(`${BASE}/api/auth/verify-email?token=${token}`, { redirect: "manual" });
-  assert.match(again.headers.get("location"), /status=invalid/, "token reuse");
+  assert.match(again.headers.get("location"), /\/login\?verified=1/, "reuse on a verified account still succeeds");
 
   const login2 = await post("/api/auth/login", { email: UNVERIFIED_EMAIL, password: PW1 });
   assert.equal(login2.status, 200, "a verified account can log in");
   assert.match(sessionCookie(login2), /^pa_session=/);
+});
+
+// The confirmation mail once pointed at the page instead of the API route, so the token was never spent.
+test("verify-email: a token presented at the page path still verifies the account", async () => {
+  const email = `pa-test-page-${Date.now()}-${randomBytes(3).toString("hex")}@example.com`;
+  const r = await signup("Page Path Test", email, PW1);
+  assert.ok([200, 201].includes(r.status), `signup failed: ${await r.text()}`);
+
+  const { rows } = await db.query("SELECT id FROM users WHERE email = $1", [email]);
+  const token = await makeVerifyToken(rows[0].id);
+
+  const page = await fetch(`${BASE}/verify-email?token=${token}`, { redirect: "manual" });
+  assert.equal(page.status, 307, "the page must hand the token on, not just render");
+  assert.match(page.headers.get("location"), /\/api\/auth\/verify-email\?token=/);
+
+  // Following it through must actually verify the account.
+  const done = await fetch(`${BASE}/api/auth/verify-email?token=${token}`, { redirect: "manual" });
+  assert.match(done.headers.get("location"), /\/login\?verified=1/);
+  const { rows: after } = await db.query("SELECT email_verified_at FROM users WHERE email = $1", [email]);
+  assert.notEqual(after[0].email_verified_at, null);
+
+  await db.query("DELETE FROM users WHERE email = $1", [email]);
 });
 
 test("verification tokens are stored hashed, never as the raw token", async () => {
