@@ -1,11 +1,12 @@
 export const dynamic = "force-dynamic";
 import { NextRequest, NextResponse } from "next/server";
-import { createSessionToken, SESSION_COOKIE, sessionCookieOptions } from "@/lib/session";
 import { createUser, DuplicateEmailError } from "@/lib/users";
 import { validateEmail, validateName, validatePassword } from "@/lib/validation";
 import { clientIp, isLimited, recordHit } from "@/lib/rateLimit";
 import { getUserCampaign } from "@/lib/campaign";
-import { sendWelcomeEmail } from "@/lib/mailer";
+import { createVerificationToken } from "@/lib/verificationTokens";
+import { sendVerificationEmail } from "@/lib/mailer";
+import { appUrl } from "@/lib/appUrl";
 
 const fail = (error: string, status: number, headers?: Record<string, string>) =>
   NextResponse.json({ ok: false, error }, { status, headers });
@@ -33,15 +34,28 @@ export async function POST(req: NextRequest) {
   if (err) return fail(err, 400);
 
   recordHit(key, 60 * 60 * 1000);
+
+  let userId: number;
   try {
     const user = await createUser(name, email, password);
+    userId = user.id;
     await getUserCampaign(user.id); // fresh, empty campaign for this user
-    sendWelcomeEmail(email, name).catch((e) => console.error("[signup] welcome email failed:", e));
-    const res = NextResponse.json({ ok: true, user });
-    res.cookies.set(SESSION_COOKIE, await createSessionToken(user), sessionCookieOptions);
-    return res;
   } catch (e) {
     if (e instanceof DuplicateEmailError) return fail("An account with this email already exists", 409);
     return fail("Could not create account", 500);
   }
+
+  // The account exists but stays unverified until the emailed link is opened, so no session is issued here.
+  try {
+    const token = await createVerificationToken(userId);
+    await sendVerificationEmail(email, name, `${appUrl(req)}/verify-email?token=${token}`);
+  } catch (e) {
+    console.error("[signup] verification email failed:", e instanceof Error ? e.message : e);
+    return NextResponse.json(
+      { ok: true, emailSent: false, error: "Account created, but the confirmation email could not be sent. Use “Resend” on the login page." },
+      { status: 201 }
+    );
+  }
+
+  return NextResponse.json({ ok: true, emailSent: true, email });
 }
