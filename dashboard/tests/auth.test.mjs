@@ -246,6 +246,31 @@ test("reset-password: using one link cancels the user's other open links", async
   assert.equal((await login(PW3)).status, 200);
 });
 
+// Opening the reset link proves the address is theirs, so it must not leave them stuck at the login page.
+test("reset-password: completing a reset also confirms an unverified address", async () => {
+  const email = `pa-test-reset-${Date.now()}-${randomBytes(3).toString("hex")}@example.com`;
+  const r = await signup("Reset Confirms", email, PW1);
+  assert.ok([200, 201].includes(r.status), `signup failed: ${await r.text()}`);
+
+  const { rows } = await db.query("SELECT id, email_verified_at FROM users WHERE email = $1", [email]);
+  assert.equal(rows[0].email_verified_at, null, "starts unverified");
+
+  const token = randomBytes(32).toString("hex");
+  await db.query(
+    "INSERT INTO password_reset_tokens (user_id, token, expires_at) VALUES ($1, $2, now() + interval '1 hour')",
+    [rows[0].id, createHash("sha256").update(token).digest("hex")]
+  );
+  assert.equal((await post("/api/auth/reset-password", { token, password: PW2, confirm: PW2 })).status, 200);
+
+  const { rows: after } = await db.query("SELECT email_verified_at FROM users WHERE id = $1", [rows[0].id]);
+  assert.notEqual(after[0].email_verified_at, null, "the reset must confirm the address");
+
+  const l = await post("/api/auth/login", { email, password: PW2 });
+  assert.equal(l.status, 200, "they must be able to log in straight afterwards");
+
+  await db.query("DELETE FROM users WHERE email = $1", [email]);
+});
+
 test("reset tokens are stored hashed, never as the raw token", async () => {
   const token = await makeToken();
   const { rows } = await db.query("SELECT 1 FROM password_reset_tokens WHERE token = $1", [token]);
