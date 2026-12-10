@@ -5,6 +5,7 @@ import { createUser, DuplicateEmailError } from "@/lib/users";
 import { validateEmail, validateName, validatePassword } from "@/lib/validation";
 import { clientIp, isLimited, recordHit } from "@/lib/rateLimit";
 import { getUserCampaign } from "@/lib/campaign";
+import { sendWelcomeEmail } from "@/lib/mailer";
 
 const fail = (error: string, status: number, headers?: Record<string, string>) =>
   NextResponse.json({ ok: false, error }, { status, headers });
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await createUser(name, email, password);
     await getUserCampaign(user.id); // fresh, empty campaign for this user
+    sendWelcomeEmail(email, name).catch((e) => console.error("[signup] welcome email failed:", e));
     const res = NextResponse.json({ ok: true, user });
     res.cookies.set(SESSION_COOKIE, await createSessionToken(user), sessionCookieOptions);
     return res;
