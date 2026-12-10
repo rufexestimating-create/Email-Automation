@@ -30,7 +30,7 @@ export default function SignupPage() {
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.ok) { setError(d.error || "Could not create account"); setLoading(false); return; }
-      window.location.href = "/";
+      window.location.href = `/check-email?email=${encodeURIComponent(email)}`;
     } catch {
       setError("Network error. Please try again.");
       setLoading(false);
