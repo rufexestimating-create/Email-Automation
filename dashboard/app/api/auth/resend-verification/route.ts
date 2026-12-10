@@ -26,7 +26,8 @@ export async function POST(req: NextRequest) {
     const user = await findUnverifiedUser(email);
     if (user) {
       const token = await createVerificationToken(user.id);
-      await sendVerificationEmail(email, user.name, `${appUrl(req)}/verify-email?token=${token}`);
+      // The API route consumes the token; /verify-email is only the page it redirects to afterwards.
+      await sendVerificationEmail(email, user.name, `${appUrl(req)}/api/auth/verify-email?token=${token}`);
     }
   } catch (e) {
     console.error("[resend-verification]", e instanceof Error ? e.message : e);
