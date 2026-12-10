@@ -142,6 +142,8 @@
   --auth-field-border: #e7d8cb;
   --auth-error-fg: #b91c1c;
   --auth-error-bg: #fef2f2;
+  --auth-note-fg: #15803d;
+  --auth-note-bg: #f0fdf4;
 }
 .dark {
   --brand: #fb923c;
@@ -151,6 +153,8 @@
   --auth-field-border: rgba(255, 255, 255, .14);
   --auth-error-fg: #fca5a5;
   --auth-error-bg: rgba(239, 68, 68, .12);
+  --auth-note-fg: #86efac;
+  --auth-note-bg: rgba(34, 197, 94, .12);
 }
 
 .auth-label { display: block; font-size: 12px; font-weight: 700; color: var(--fg); margin-bottom: 4px; }
@@ -173,6 +177,10 @@
 .auth-error {
   font-size: 13px; font-weight: 600; padding: 10px 12px; border-radius: 8px;
   color: var(--auth-error-fg); background: var(--auth-error-bg); border: 1px solid color-mix(in srgb, #ef4444 35%, transparent);
+}
+.auth-note {
+  font-size: 13px; font-weight: 600; padding: 10px 12px; border-radius: 8px;
+  color: var(--auth-note-fg); background: var(--auth-note-bg); border: 1px solid color-mix(in srgb, #22c55e 35%, transparent);
 }
 .auth-link { color: var(--brand); font-weight: 700; }
 .auth-link:hover { text-decoration: underline; }
