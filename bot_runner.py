@@ -262,9 +262,63 @@ def startup():
     return campaign, campaign_id, tz, tz_name, run_id
 
 
+class DayPlan:
+    """Which of today's scheduled times this run still has to fire.
+
+    Only the times still ahead when the user pressed Start Bot (or ahead when they were added while
+    running) belong to this run. Once a time belongs to the run it always fires, even late: a batch
+    that runs past the next time never makes the bot skip it or stop early. When the last one has
+    fired the run is over, and tomorrow's times wait for the user to press Start Bot again.
+    """
+
+    def __init__(self, started_at, tz):
+        self.started_at = started_at.replace(second=0, microsecond=0)  # a time in the start minute still counts
+        self.day = started_at.astimezone(tz).date()  # the day the user started the bot on
+        self.done = set()   # "HH:MM" already fired, or already past when it was added: never fires again
+        self.fired = []     # the times this run actually fired, in order
+        self.known = set()  # times seen so far, so a time added later can be told apart
+        self.first = True
+
+    def at(self, hhmm, tz):
+        h, m = parse_hhmm(hhmm)
+        return datetime(self.day.year, self.day.month, self.day.day, h, m, tzinfo=tz)
+
+    def update(self, schedule, tz, now):
+        """Takes in the current schedule. Returns the times that were already past and are skipped."""
+        skipped = []
+        # At start the cut is the minute Start Bot was pressed; later it is the minute a time was added.
+        cutoff = self.started_at if self.first else now.replace(second=0, microsecond=0)
+        self.first = False
+        for t in sorted(set(schedule) - self.known):
+            if t not in self.done and self.at(t, tz) < cutoff:
+                self.done.add(t)
+                skipped.append(t)
+        self.known = set(schedule)
+        return skipped
+
+    def fire(self, hhmm):
+        self.done.add(hhmm)
+        self.fired.append(hhmm)
+
+    def pending(self, schedule):
+        return sorted(t for t in set(schedule) if t not in self.done)
+
+    def next_due(self, schedule, tz, now):
+        """The earliest pending time that has arrived (it may be late), or None."""
+        for t in self.pending(schedule):
+            if self.at(t, tz) <= now:
+                return t
+        return None
+
+    def seconds_until_next(self, schedule, tz, now):
+        upcoming = self.pending(schedule)
+        return (self.at(upcoming[0], tz) - now).total_seconds() if upcoming else None
+
+
 def main():
-    """Runs through every scheduled time once, then stops automatically.
-    The user starts the bot each day; it fires each scheduled slot once and exits."""
+    """Fires each scheduled time still ahead today, in order, then stops automatically.
+    The user starts the bot each day; it does not carry on into tomorrow's times by itself."""
+    started_at = datetime.now(ZoneInfo("UTC"))
     while True:
         try:
             campaign, campaign_id, tz, tz_name, run_id = startup()
@@ -274,8 +328,12 @@ def main():
             time.sleep(30)
 
     run_status = "stopped"
-    last_run_key = None
-    completed_times = set()
+    plan = DayPlan(started_at, tz)
+    skipped = plan.update(list(campaign["schedule"]), tz, datetime.now(tz))
+    if skipped:
+        print(f"Already past when the bot started (skipped today): {', '.join(skipped)}")
+    if plan.pending(campaign["schedule"]):
+        print(f"This run will send at: {', '.join(plan.pending(campaign['schedule']))}, then stop.")
     last_schedule = list(campaign["schedule"])
     last_tz_name = tz_name
     last_bounce_check = float("-inf")  # first check right after start
@@ -287,21 +345,21 @@ def main():
                 campaign = load_campaign()
                 schedule = list(campaign["schedule"])
                 tz, tz_name = campaign_tz(campaign)
+                now = datetime.now(tz)
                 if tz_name != last_tz_name:
-                    print(f"Timezone is now {tz_name} (time there: {datetime.now(tz).strftime('%H:%M')})")
+                    print(f"Timezone is now {tz_name} (time there: {now.strftime('%H:%M')})")
                     last_tz_name = tz_name
                 if schedule != last_schedule:
-                    print(f"Schedule updated: {schedule} | Next batch: {next_schedule_label(schedule, tz)}")
-                    completed_times &= set(parse_hhmm(s) for s in schedule)
+                    skipped = plan.update(schedule, tz, now)
+                    left = plan.pending(schedule)
+                    print(f"Schedule updated: {schedule} | Still to send in this run: {', '.join(left) if left else 'none'}")
+                    if skipped:
+                        print(f"Added after its time had passed (not sent today): {', '.join(skipped)}")
                     last_schedule = schedule
 
                 if not schedule:
                     time.sleep(20)
                     continue
-
-                now = datetime.now(tz)
-                current_key = (now.hour, now.minute)
-                schedule_times = [parse_hhmm(s) for s in schedule]
 
                 # Bounce check runs in the background so a slow inbox never makes the bot miss a scheduled time.
                 if time.monotonic() - last_bounce_check >= BOUNCE_CHECK_EVERY and not (bounce_thread and bounce_thread.is_alive()):
@@ -309,41 +367,37 @@ def main():
                     bounce_thread = threading.Thread(target=safe_check_bounces, args=(campaign_id,), daemon=True)
                     bounce_thread.start()
 
-                # Mark any scheduled time that is already past (before the bot started) as completed
-                # so we don't wait for times that have already passed today.
-                for st in schedule_times:
-                    if st < current_key and st not in completed_times and last_run_key != st:
-                        completed_times.add(st)
-
-                if current_key in schedule_times and last_run_key != current_key:
-                    last_run_key = current_key
-                    completed_times.add(current_key)
-                    stamp = now.strftime("%H:%M:%S")
-                    if not repo.has_pending_contacts(campaign_id):
-                        print(f"\n[{stamp}] Scheduled time reached, but there are no pending emails. Add emails (or Reset some) and the bot sends them at the next scheduled time.")
+                if not plan.pending(schedule):
+                    if plan.fired:
+                        print(f"\nAll scheduled times for today are done ({', '.join(plan.fired)}). Bot stopping automatically. Press Start Bot to run again.")
                     else:
-                        print(f"\n[{stamp}] Scheduled time reached! Starting batch...")
-                        sent_in_cycle = send_batch(campaign)
+                        print(f"\nAll {len(schedule)} scheduled times have already passed for today. Bot stopping automatically.")
+                    run_status = "completed"
+                    return
 
-                        total, sent = repo.count_contacts(campaign_id)
-                        print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
-                        print(f"Overall progress: {sent}/{total} emails sent.")
-                        remaining_times = [t for t in schedule if parse_hhmm(t) not in completed_times]
-                        if remaining_times:
-                            print(f"Waiting for next scheduled time: {remaining_times[0]}\n")
+                due = plan.next_due(schedule, tz, now)
+                if due is None:
+                    # Wake up right on the next time instead of up to 20 seconds after it.
+                    wait = plan.seconds_until_next(schedule, tz, now)
+                    time.sleep(max(1, min(20, wait if wait is not None else 20)))
+                    continue
 
-                    # Check if all scheduled times are done
-                    if set(schedule_times) <= completed_times:
-                        print(f"\nAll {len(schedule_times)} scheduled times completed for this session. Bot stopping automatically.")
-                        run_status = "completed"
-                        return
+                plan.fire(due)
+                stamp = now.strftime("%H:%M:%S")
+                late = (now - plan.at(due, tz)).total_seconds() >= 60
+                label = f"Scheduled time {due}" + (" (starting late: the bot was still busy at that minute)" if late else "")
+                if not repo.has_pending_contacts(campaign_id):
+                    print(f"\n[{stamp}] {label} reached, but there are no pending emails. Add emails (or Reset some) and the bot sends them at the next scheduled time.")
                 else:
-                    # Also check after skipping past times
-                    if set(schedule_times) <= completed_times:
-                        print(f"\nAll {len(schedule_times)} scheduled times have already passed. Bot stopping automatically.")
-                        run_status = "completed"
-                        return
-                    time.sleep(20)
+                    print(f"\n[{stamp}] {label} reached! Starting batch...")
+                    sent_in_cycle = send_batch(campaign)
+
+                    total, sent = repo.count_contacts(campaign_id)
+                    print(f"\nBatch done. Sent in cycle: {sent_in_cycle}")
+                    print(f"Overall progress: {sent}/{total} emails sent.")
+                left = plan.pending(schedule)
+                if left:
+                    print(f"Waiting for next scheduled time: {left[0]}\n")
             except Exception as e:
                 print(f"[ERROR] {type(e).__name__}: {str(e).splitlines()[0][:200] if str(e) else ''} -- the bot keeps running and will retry in 30 seconds.", flush=True)
                 time.sleep(30)
